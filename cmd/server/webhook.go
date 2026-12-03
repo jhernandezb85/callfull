@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"time"
@@ -130,6 +131,13 @@ func messageReferral(m *waE2E.Message) map[string]any {
 		putStr(out, "body", ad.GetBody())
 		putStr(out, "thumbnailUrl", ad.GetThumbnailURL())
 		putStr(out, "mediaUrl", ad.GetMediaURL())
+		putStr(out, "greetingBody", ad.GetGreetingMessageBody())
+		putStr(out, "productId", ad.GetProductID())
+		// miniatura incrustada (JPEG): só se for pequena. NÃO se usa
+		// OriginalImageURL (pesada: guardaria uma cópia grande por cliente).
+		if b := ad.GetThumbnail(); len(b) > 0 && len(b) <= adThumbMaxBytes {
+			out["thumbnail"] = base64.StdEncoding.EncodeToString(b)
+		}
 		if ad.MediaType != nil && ad.GetMediaType() != 0 {
 			out["mediaType"] = ad.GetMediaType().String()
 		}

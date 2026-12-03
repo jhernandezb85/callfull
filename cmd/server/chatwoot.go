@@ -613,6 +613,8 @@ func formatReferralNote(ref map[string]any) string {
 	line("Ref", "ref")
 	line("Origen", "utmSource")
 	line("Medio", "utmMedium")
+	line("Saludo automático", "greetingBody")
+	line("Producto (catálogo)", "productId")
 	return b.String()
 }
 
@@ -732,14 +734,43 @@ func (s *Session) execChatwootJob(cfg ChatwootConfig, j cwJob) error {
 	// origem de anúncio (CTWA): nota privada avisando de qual campanha o contato
 	// veio. Best-effort e dedup por source_id derivado (não repete na reentrega);
 	// nunca aborta a entrega da mensagem em si.
+	var adImg *adImage // imagem do anúncio, só na primeira mensagem do anúncio
 	if note := formatReferralNote(j.Referral); note != "" {
 		// nota e linha do anúncio só na PRIMEIRA mensagem de cada (sessão, chat,
 		// anúncio): o WhatsApp repete o contexto do anúncio em várias mensagens.
 		refKey := referralKey(s.id, j.ChatID, j.Referral)
 		if adSeen.claim(refKey, j.SourceID, time.Now()) {
-			if perr := cfg.postText(convID, note, cwPrivate, j.SourceID+":ref", "", 0, nil); perr != nil {
-				s.log.Debug("chatwoot: nota de referral falhou", "err", perr, "source", j.SourceID)
+			lg := s.adLogger()
+			lg.Debug("chatwoot: referral recebido (só nomes das chaves)", "chaves", referralFilledKeys(j.Referral), "source", j.SourceID)
+			if referralIsAd(j.Referral) {
+				// imagem do anúncio (nunca o vídeo): se nada serve, tudo sai só com texto
+				var fails []string
+				adImg, fails = adFetcher.pick(j.Referral)
+				opcao := "ninguna"
+				if adImg != nil {
+					opcao = adImg.Source
+				}
+				lg.Debug("chatwoot: imagem do anúncio", "opcao", opcao, "descartadas", fails, "source", j.SourceID)
+			}
+			// a imagem vai no balão do cliente; se ele trouxe mídia própria (ou não há
+			// texto para postar), vai anexa à nota privada
+			imgOnNote := adImg != nil && (j.hasMedia() || strings.TrimSpace(j.Text) == "")
+			var perr error
+			if imgOnNote {
+				_, perr = cfg.postAttachmentID(convID, note, "anuncio"+adImg.Ext, adImg.Mime, adImg.Data, cwPrivate, j.SourceID+":ref", "", 0, nil)
+				if perr != nil {
+					lg.Warn("chatwoot: nota do anúncio com imagem falhou; repetindo só com texto", "err", perr, "source", j.SourceID)
+				}
+			}
+			if !imgOnNote || perr != nil {
+				perr = cfg.postText(convID, note, cwPrivate, j.SourceID+":ref", "", 0, nil)
+			}
+			if perr != nil {
+				lg.Debug("chatwoot: nota de referral falhou", "err", perr, "source", j.SourceID)
 				adSeen.release(refKey, j.SourceID)
+			}
+			if imgOnNote {
+				adImg = nil // já foi na nota
 			}
 			// linha curta no balão do cliente (o Captain não lê notas privadas, mas lê isto)
 			j.Prefix = referralLine(j.Referral) + j.Prefix
@@ -775,6 +806,18 @@ func (s *Session) execChatwootJob(cfg ChatwootConfig, j cwJob) error {
 	}
 	if strings.TrimSpace(j.Text) == "" {
 		return nil
+	}
+	// primeira mensagem do anúncio, sem mídia própria: a imagem do anúncio vai com
+	// o texto. Se a subida falhar, cai para só texto: a mensagem nunca se perde.
+	if adImg != nil {
+		cwID, perr := s.postAsJob(cfg, j, func(c ChatwootConfig) (int, error) {
+			return c.postAttachmentID(convID, j.Prefix+j.Text, "anuncio"+adImg.Ext, adImg.Mime, adImg.Data, j.dir(), j.SourceID, j.InReplyTo, 0, j.Attrs)
+		})
+		if perr == nil {
+			s.afterJobPosted(cfg, j, convID, cwID)
+			return nil
+		}
+		s.adLogger().Warn("chatwoot: mensagem com imagem do anúncio falhou; repetindo só com texto", "err", perr, "source", j.SourceID)
 	}
 	cwID, err := s.postAsJob(cfg, j, func(c ChatwootConfig) (int, error) {
 		return c.postTextID(convID, j.Prefix+j.Text, j.dir(), j.SourceID, j.InReplyTo, 0, j.Attrs)
