@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 
@@ -76,13 +77,22 @@ func (s *Session) handleIncomingPollVote(evt *events.Message) {
 
 	// mapeia hashes -> nomes usando a enquete original guardada
 	var names []string
+	var question string
+	pollKnown := false
 	if _, _, _, raw, e := s.mgr.store.findMessage(ctx, s.id, pollID); e == nil && len(raw) > 0 {
 		var pm waE2E.Message
 		if protojson.Unmarshal(raw, &pm) == nil {
 			if p := getPoll(&pm); p != nil {
+				pollKnown = true
+				question = p.GetName()
 				names = matchVoteOptions(vote.GetSelectedOptions(), pollOptionNames(p))
 			}
 		}
+	}
+
+	hashes := make([]string, 0, len(vote.GetSelectedOptions()))
+	for _, h := range vote.GetSelectedOptions() {
+		hashes = append(hashes, hex.EncodeToString(h))
 	}
 
 	voter := evt.Info.PushName
@@ -90,16 +100,19 @@ func (s *Session) handleIncomingPollVote(evt *events.Message) {
 		voter = s.realPhone(evt.Info.Sender)
 	}
 	s.dispatchWebhook("poll_vote", map[string]any{
-		"pollMessageId": pollID,
-		"voter":         evt.Info.Sender.String(),
-		"voterPhone":    s.realPhone(evt.Info.Sender),
-		"chat":          evt.Info.Chat.String(),
-		"selectedNames": names,
-		"timestamp":     evt.Info.Timestamp.UnixMilli(),
+		"pollMessageId":  pollID,
+		"voter":          evt.Info.Sender.String(),
+		"voterPhone":     s.realPhone(evt.Info.Sender),
+		"chat":           evt.Info.Chat.String(),
+		"selectedNames":  names,
+		"selectedHashes": hashes,
+		"pollKnown":      pollKnown,
+		"pollQuestion":   question,
+		"timestamp":      evt.Info.Timestamp.UnixMilli(),
 	})
 
 	if cfg := s.getChatwoot(); cfg.valid() {
-		s.chatwootPushVote(cfg, evt, pollVoteText(voter, names))
+		s.chatwootPushVote(cfg, evt, pollVoteText(voter, question, names, len(hashes)))
 	}
 }
 

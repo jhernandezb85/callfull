@@ -18,11 +18,32 @@ func TestMatchVoteOptions(t *testing.T) {
 	if len(got) != 2 || got[0] != "Tarde" || got[1] != "Noite" {
 		t.Fatalf("esperava [Tarde Noite], veio %v", got)
 	}
-	if v := pollVoteText("João", got); !strings.Contains(v, "João votó: Tarde, Noite") {
+	if v := pollVoteText("João", "", got, 2); !strings.Contains(v, "João votó: Tarde, Noite") {
 		t.Fatalf("pollVoteText inesperado: %s", v)
 	}
-	if v := pollVoteText("João", nil); !strings.Contains(v, "retiró su voto") {
-		t.Fatalf("voto vazio inesperado: %s", v)
+}
+
+func TestPollVoteTextTresCasos(t *testing.T) {
+	cases := []struct {
+		name    string
+		q       string
+		names   []string
+		n       int
+		want    string
+		notWant string
+	}{
+		{"retirado", "", nil, 0, "Ana retiró su voto", ""},
+		{"retirado con pregunta", "¿Cuándo?", nil, 0, "retiró su voto en «¿Cuándo?»", ""},
+		{"ilegible sin pregunta", "", nil, 1, "votó en una encuesta (no se pudo leer la opción)", "retiró"},
+		{"ilegible con pregunta", "¿Cuándo?", nil, 2, "votó en «¿Cuándo?» (no se pudo leer la opción)", "retiró"},
+		{"legible", "", []string{"A", "B"}, 2, "Ana votó: A, B", "retiró"},
+		{"legible con pregunta", "¿Cuándo?", []string{"A"}, 1, "Ana votó en «¿Cuándo?»: A", "retiró"},
+	}
+	for _, c := range cases {
+		got := pollVoteText("Ana", c.q, c.names, c.n)
+		if !strings.Contains(got, c.want) || (c.notWant != "" && strings.Contains(got, c.notWant)) {
+			t.Errorf("%s: %q no cumple (quiere %q, no %q)", c.name, got, c.want, c.notWant)
+		}
 	}
 }
 

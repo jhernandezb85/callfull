@@ -62,12 +62,30 @@ func matchVoteOptions(selected [][]byte, options []string) []string {
 	return out
 }
 
-// pollVoteText formata um voto recebido (quem votou + opções escolhidas).
-func pollVoteText(voter string, names []string) string {
-	if len(names) == 0 {
-		return "🗳️ " + voter + " retiró su voto de la encuesta"
+// pollVoteText formata um voto recebido. selectedCount = quantas opções o voto
+// traz (hashes); names = as que deu para ler; question = pergunta da enquete
+// ("" se a enquete original não está guardada). Sem opções selecionadas é um
+// voto retirado; com opções ilegíveis NÃO é retirada (só não sabemos qual).
+func pollVoteText(voter, question string, names []string, selectedCount int) string {
+	where := ""
+	if q := strings.TrimSpace(question); q != "" {
+		where = " en «" + q + "»"
 	}
-	return "🗳️ " + voter + " votó: " + strings.Join(names, ", ")
+	switch {
+	case selectedCount == 0:
+		return "🗳️ " + voter + " retiró su voto" + where
+	case len(names) == 0:
+		return "🗳️ " + voter + " votó en " + pollOrQuestion(where) + " (no se pudo leer la opción)"
+	default:
+		return "🗳️ " + voter + " votó" + where + ": " + strings.Join(names, ", ")
+	}
+}
+
+func pollOrQuestion(where string) string {
+	if where == "" {
+		return "una encuesta"
+	}
+	return strings.TrimPrefix(where, " en ")
 }
 
 // pollOptionNames extrai os nomes das opções de uma enquete guardada (raw).
