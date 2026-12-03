@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 )
 
 type sessionRow struct {
@@ -310,10 +311,20 @@ func (s *sessionStore) saveCWRef(ctx context.Context, sessionID, waID string, co
 }
 
 func (s *sessionStore) loadCWRef(ctx context.Context, sessionID, waID string) (convID, msgID int, at int64, ok bool) {
-	err := s.db.QueryRowContext(ctx,
+	convID, msgID, at, ok, _ = s.findCWRef(ctx, sessionID, waID)
+	return
+}
+
+// findCWRef é o loadCWRef que distingue "não existe" (found=false, err=nil) de
+// erro de BD (err != nil).
+func (s *sessionStore) findCWRef(ctx context.Context, sessionID, waID string) (convID, msgID int, at int64, found bool, err error) {
+	err = s.db.QueryRowContext(ctx,
 		`SELECT conv_id, cw_msg_id, created_at FROM chatwoot_msg_refs WHERE session_id = $1 AND wa_id = $2`,
 		sessionID, waID).Scan(&convID, &msgID, &at)
-	return convID, msgID, at, err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, 0, false, nil
+	}
+	return convID, msgID, at, err == nil, err
 }
 
 // loadWAByCW devolve o ID da mensagem do WhatsApp ligada à mensagem do Chatwoot.

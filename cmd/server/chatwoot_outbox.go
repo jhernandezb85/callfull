@@ -13,7 +13,8 @@ import (
 // mensagem chega, o POST falha e — sem esta fila — a mensagem se perde. Aqui a
 // entrega que falha é persistida no banco PRINCIPAL e reentregue por um worker
 // de fundo com backoff exponencial. Como toda entrega usa `source_id` = ID da
-// msg do WhatsApp, o Chatwoot deduplica a reentrega e nunca duplica a mensagem.
+// msg do WhatsApp, o CallFull deduplica a reentrega com chatwoot_msg_refs (o
+// Chatwoot NÃO deduplica por source_id): ver chatwoot_dedupe.go.
 //
 // A fila guarda só METADADOS (o binário de mídia não é persistido — é re-baixado
 // do WhatsApp na hora da reentrega), então ela fica pequena e some do banco assim

@@ -717,10 +717,22 @@ func (s *Session) chatwootSend(cfg ChatwootConfig, j cwJob) {
 // execChatwootJob roda a entrega inteira (contato -> conversa -> post). É a
 // unidade retryável: qualquer passo que fale com o Chatwoot pode falhar aqui e o
 // job volta pra fila. Só re-baixa mídia do WhatsApp quando o job carrega uma.
-func (s *Session) execChatwootJob(cfg ChatwootConfig, j cwJob) error {
+func (s *Session) execChatwootJob(cfg ChatwootConfig, j cwJob) (err error) {
+	// Idempotência (ver chatwoot_dedupe.go): o Chatwoot não deduplica por
+	// source_id, então uma mensagem já publicada, ou com outro job igual em
+	// execução, não pode ser publicada de novo (nem nota, nem imagem).
+	done, proceed := s.beginPublish(j)
+	if !proceed {
+		return nil
+	}
+	defer func() { done(err == nil) }()
+	return s.publishChatwootJob(cfg, j)
+}
+
+func (s *Session) publishChatwootJob(cfg ChatwootConfig, j cwJob) error {
 	// Nada a postar (mensagem de protocolo, tipo sem texto): não abre contato
 	// nem conversa — senão o Chatwoot ganha um ticket vazio.
-	if strings.TrimSpace(j.Text) == "" && !j.hasMedia() && formatReferralNote(j.Referral) == "" {
+	if j.nothingToPost() {
 		return nil
 	}
 	contactID, sourceID, err := cfg.ensureContact(j.ChatID, j.Phone, j.Name, j.Avatar, j.AltID)
@@ -1596,7 +1608,7 @@ func (s *Session) quoteContext(ctx context.Context, body map[string]any) *waE2E.
 // cliente responde uma mensagem do agente. Fire-and-forget.
 func (s *Session) setMessageSourceID(chatwootMsgID int, sourceID string) {
 	cfg := s.getChatwoot()
-	if !cfg.valid() {
+	if !cfg.valid() || cfg.sourceIDEndpointMissing() {
 		return
 	}
 	_, code, err := cfg.req(http.MethodPost, "/kanban/connections/set_message_source_id", map[string]any{
@@ -1604,9 +1616,14 @@ func (s *Session) setMessageSourceID(chatwootMsgID int, sourceID string) {
 		"source_id":  sourceID,
 	})
 	if err != nil {
-		s.log.Warn("chatwoot: set_message_source_id falhou", "err", err)
+		s.adLogger().Warn("chatwoot: set_message_source_id falhou", "err", err)
+	} else if code == http.StatusNotFound {
+		// ChatFull não tem este endpoint (é do CRM original): não é um erro e não
+		// se repete para a conta durante 1 h.
+		cwSourceIDMissing.Store(cfg.sourceIDKey(), time.Now())
+		s.adLogger().Debug("chatwoot: set_message_source_id não existe neste Chatwoot (404); não se chama por 1 h")
 	} else if code >= 300 {
-		s.log.Warn("chatwoot: set_message_source_id http", "code", code)
+		s.adLogger().Warn("chatwoot: set_message_source_id http", "code", code)
 	}
 }
 
