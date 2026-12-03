@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -503,5 +504,28 @@ func TestExecJob_NotAdReferralNeverFetches(t *testing.T) {
 		if p.multipart {
 			t.Errorf("sin imagen fuera de anuncios: %+v", p)
 		}
+	}
+}
+
+// O webhook genérico não leva a miniatura em base64; o job do Chatwoot sim.
+func TestSummarizeMessage_ReferralWithoutThumbnail(t *testing.T) {
+	msg := adMessage()
+	ad := msg.ExtendedTextMessage.ContextInfo.ExternalAdReply
+	ad.Thumbnail = jpegBytes
+	ad.GreetingMessageBody = proto.String("Hola")
+	ad.ProductID = proto.String("SKU-9")
+	evt := &events.Message{Message: msg}
+	pub := asMap(summarizeMessage(evt)["referral"])
+	if pub == nil {
+		t.Fatal("o webhook deve levar o referral")
+	}
+	if _, ok := pub["thumbnail"]; ok {
+		t.Error("o webhook não deve levar thumbnail")
+	}
+	if pub["greetingBody"] != "Hola" || pub["productId"] != "SKU-9" || pub["ctwaClid"] == nil {
+		t.Errorf("as demais chaves seguem no webhook: %v", pub)
+	}
+	if ref := messageReferral(msg); ref["thumbnail"] == nil {
+		t.Error("o referral do job do Chatwoot conserva a thumbnail")
 	}
 }

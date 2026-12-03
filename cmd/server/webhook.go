@@ -101,7 +101,15 @@ func summarizeMessage(evt *events.Message) map[string]any {
 	// origem de anúncio (Click to WhatsApp): o "UTM" do WhatsApp, quando a msg
 	// foi a primeira resposta a um anúncio do Facebook/Instagram.
 	if ref := messageReferral(evt.Message); ref != nil {
-		out["referral"] = ref
+		// cópia sem a miniatura em base64 (até ~270 KB, repetida em várias mensagens
+		// do anúncio): só serve ao job do Chatwoot, não aos webhooks genéricos.
+		pub := make(map[string]any, len(ref))
+		for k, v := range ref {
+			if k != "thumbnail" {
+				pub[k] = v
+			}
+		}
+		out["referral"] = pub
 	}
 	if raw, err := protojson.Marshal(evt.Message); err == nil {
 		out["raw"] = json.RawMessage(raw)
