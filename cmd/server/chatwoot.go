@@ -418,9 +418,8 @@ func (s *Session) chatwootPushDirect(cfg ChatwootConfig, evt *events.Message) {
 	// origem de anúncio (Click to WhatsApp): registra como nota privada p/ o
 	// atendente saber de qual campanha o contato veio.
 	j.Referral = messageReferral(evt.Message)
-	// e uma linha curta do anúncio no próprio balão do cliente (como o WhatsApp
-	// mostra o cartão do anúncio): o Captain não lê notas privadas, mas lê isto.
-	j.Prefix = referralLine(j.Referral) + j.Prefix
+	// (a linha curta "Desde el anuncio…" no balão do cliente é colada em
+	// execChatwootJob, só na primeira mensagem de cada anúncio.)
 	s.chatwootSend(cfg, j)
 }
 
@@ -734,8 +733,16 @@ func (s *Session) execChatwootJob(cfg ChatwootConfig, j cwJob) error {
 	// veio. Best-effort e dedup por source_id derivado (não repete na reentrega);
 	// nunca aborta a entrega da mensagem em si.
 	if note := formatReferralNote(j.Referral); note != "" {
-		if perr := cfg.postText(convID, note, cwPrivate, j.SourceID+":ref", "", 0, nil); perr != nil {
-			s.log.Debug("chatwoot: nota de referral falhou", "err", perr, "source", j.SourceID)
+		// nota e linha do anúncio só na PRIMEIRA mensagem de cada (sessão, chat,
+		// anúncio): o WhatsApp repete o contexto do anúncio em várias mensagens.
+		refKey := referralKey(s.id, j.ChatID, j.Referral)
+		if adSeen.claim(refKey, j.SourceID, time.Now()) {
+			if perr := cfg.postText(convID, note, cwPrivate, j.SourceID+":ref", "", 0, nil); perr != nil {
+				s.log.Debug("chatwoot: nota de referral falhou", "err", perr, "source", j.SourceID)
+				adSeen.release(refKey, j.SourceID)
+			}
+			// linha curta no balão do cliente (o Captain não lê notas privadas, mas lê isto)
+			j.Prefix = referralLine(j.Referral) + j.Prefix
 		}
 		// e os dados estruturados na conversa (CAPI/n8n), se a conta tiver os
 		// atributos do anúncio definidos (ver chatwoot_ads.go)

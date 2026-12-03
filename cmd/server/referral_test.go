@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
@@ -125,5 +126,45 @@ func TestFormatReferralNote_AdBySourceType(t *testing.T) {
 	ref := map[string]any{"sourceType": "ad", "title": "Promo", "entryPointSource": "ctwa_ad"}
 	if note := formatReferralNote(ref); !strings.Contains(note, "Click to WhatsApp") {
 		t.Errorf("sourceType=ad deveria ser anúncio: %q", note)
+	}
+}
+
+func TestReferralDedup(t *testing.T) {
+	r := &referralSeen{m: map[string]referralEntry{}}
+	now := time.Now()
+	adA := map[string]any{"ctwaClid": "AAA", "sourceId": "1"}
+	adB := map[string]any{"ctwaClid": "BBB", "sourceId": "2"}
+	kA := referralKey("s1", "chat1", adA)
+	kB := referralKey("s1", "chat1", adB)
+	if kA == kB || kA == referralKey("s1", "chat2", adA) || kA == referralKey("s2", "chat1", adA) {
+		t.Fatal("claves deberían diferir por clid, chat y sesión")
+	}
+	if !r.claim(kA, "m1", now) {
+		t.Fatal("primera mensaje debe postear")
+	}
+	if r.claim(kA, "m2", now) {
+		t.Fatal("mismo clid en otra mensaje no debe repetir")
+	}
+	if !r.claim(kA, "m1", now) {
+		t.Fatal("reentrega de la primera mensaje debe seguir siendo la primera")
+	}
+	if !r.claim(kB, "m3", now) {
+		t.Fatal("otro anuncio debe generar nota nueva")
+	}
+	if !r.claim(kA, "m4", now.Add(referralTTL+time.Hour)) {
+		t.Fatal("tras el TTL puede volver a postear")
+	}
+	r.release(kB, "m3")
+	if !r.claim(kB, "m5", now) {
+		t.Fatal("tras release otra mensaje puede postear")
+	}
+	// sin clid: entryPointSource + sourceId
+	k1 := referralKey("s", "c", map[string]any{"entryPointSource": "click_to_chat_link"})
+	k2 := referralKey("s", "c", map[string]any{"entryPointSource": "contact_search"})
+	if k1 == "" || k1 == k2 {
+		t.Fatal("clave sin clid incorrecta")
+	}
+	if referralKey("s", "c", map[string]any{}) != "" {
+		t.Fatal("sin origen la clave es vacía")
 	}
 }
