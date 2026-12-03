@@ -16,7 +16,9 @@ const adAttrsCacheTTL = 10 * time.Minute
 // a nota privada. É uma opção da CONTA: vale quando a conta tem o atributo
 // ctwa_clid definido (o provisioner o cria em Integrações). Só são gravados os
 // atributos que a conta tiver: ctwa_clid e meta_ad_id (os da CAPI) e, se o
-// administrador quis, anuncio_titulo, anuncio_origen e anuncio_enlace.
+// administrador quis, anuncio_titulo, anuncio_descripcion (texto
+// completo do anúncio, o Captain lê os atributos da conversa), anuncio_origen e
+// anuncio_enlace.
 
 type adAttrsState struct {
 	keys map[string]bool
@@ -88,7 +90,24 @@ func adAttributes(ref map[string]any) map[string]any {
 	set("anuncio_titulo", "title")
 	set("anuncio_origen", "utmSource", "sourceApp", "conversionSource")
 	set("anuncio_enlace", "sourceUrl")
+	if d := adDescription(asStr(ref["body"])); d != "" {
+		out["anuncio_descripcion"] = d
+	}
 	return out
+}
+
+// adDescriptionMax: tamanho máximo (em runes, contando o "…") de anuncio_descripcion.
+const adDescriptionMax = 1500
+
+// adDescription devolve o texto do anúncio sem a indentação de cada linha
+// (plainLines), sem espaços nas pontas e cortado em adDescriptionMax runes, com
+// "…" no final se foi cortado.
+func adDescription(body string) string {
+	d := strings.TrimSpace(plainLines(body))
+	if r := []rune(d); len(r) > adDescriptionMax {
+		d = strings.TrimSpace(string(r[:adDescriptionMax-1])) + "…"
+	}
+	return d
 }
 
 // mergeConversationAttrs grava attrs nos atributos da conversa SEM apagar os
