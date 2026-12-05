@@ -271,6 +271,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/settings/mcp-keys", s.handleListAdminMCPKeys)
 	// sessões cuja inbox foi excluída no Chatwoot (em espera de 24 h)
 	mux.HandleFunc("GET /api/orphans", s.handleListOrphans)
+	// limpeza automática: configuração, registro de apagamentos e sessões protegidas
+	mux.HandleFunc("GET /api/settings/cleanup", s.handleGetCleanup)
+	mux.HandleFunc("PUT /api/settings/cleanup", s.handlePutCleanup)
+	mux.HandleFunc("GET /api/settings/deletions", s.handleListDeletions)
+	mux.HandleFunc("PUT /api/sessions/{sid}/protected", s.handleSetProtected)
 	mux.HandleFunc("POST /api/settings/mcp-keys", s.handleCreateAdminMCPKey)
 	mux.HandleFunc("DELETE /api/settings/mcp-keys/{kid}", s.handleDeleteAdminMCPKey)
 
@@ -597,7 +602,7 @@ func (s *server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.sessions.Delete(r.Context(), r.PathValue("sid")); err != nil {
+	if err := s.sessions.Delete(r.Context(), r.PathValue("sid"), deleteOriginFromRequest(r)); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}

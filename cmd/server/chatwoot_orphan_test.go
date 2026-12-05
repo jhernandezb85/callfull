@@ -66,6 +66,7 @@ type orphanHarness struct {
 	s       *Session
 	logouts []string
 	deletes []string
+	origins []deleteOrigin
 	linked  atomic.Bool
 }
 
@@ -80,13 +81,18 @@ func newOrphanHarness(t *testing.T) *orphanHarness {
 	h.s = &Session{id: "orph", log: slog.Default()}
 	h.s.setChatwoot(ChatwootConfig{URL: srv.URL, AccountID: 1, AccountToken: "t", InboxID: 9})
 	h.m = &SessionManager{log: slog.Default(), sessions: map[string]*Session{"orph": h.s}}
+	h.m.cleanup.set(cleanupSettings{Enabled: true, GraceHours: 24, SweepHours: 12, Logout: true}) // os testes usam prazo de 24 h
 
 	oldStore, oldSleep, oldLogout, oldDelete, oldLinked := orphanStore, orphanSleep, orphanLogout, orphanDelete, orphanLinked
 	orphanLinked = func(*Session) bool { return h.linked.Load() }
 	orphanStore = func(*SessionManager) inboxWatchStore { return h.watch }
 	orphanSleep = func(context.Context, time.Duration) bool { return true }
 	orphanLogout = func(_ *SessionManager, _ context.Context, id string) error { h.logouts = append(h.logouts, id); return nil }
-	orphanDelete = func(_ *SessionManager, _ context.Context, id string) error { h.deletes = append(h.deletes, id); return nil }
+	orphanDelete = func(_ *SessionManager, _ context.Context, id string, o deleteOrigin) error {
+		h.deletes = append(h.deletes, id)
+		h.origins = append(h.origins, o)
+		return nil
+	}
 	t.Cleanup(func() {
 		orphanStore, orphanSleep, orphanLogout, orphanDelete, orphanLinked = oldStore, oldSleep, oldLogout, oldDelete, oldLinked
 	})

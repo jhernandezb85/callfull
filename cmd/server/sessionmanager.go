@@ -34,6 +34,10 @@ type SessionManager struct {
 	sipExtApply  func(sess *Session)
 	sipExtRemove func(sessionID string)
 
+	// limpeza automática de números (ver chatwoot_orphan.go e cleanup_settings.go)
+	cleanup cleanupHolder
+	persist cleanupPersist // nil = usa m.store (trocável nos testes)
+
 	mu       sync.RWMutex
 	sessions map[string]*Session
 	order    []string
@@ -196,11 +200,16 @@ func (m *SessionManager) Restore(ctx context.Context) error {
 	}
 	for _, row := range rows {
 		if row.JID == "" {
+			m.recordDeletion(ctx, deletionRecord{SessionID: row.ID, Name: row.Name, JID: row.LastJID, Origin: originRestoreUnpaired,
+				Detail: "ao reiniciar: sessão sem número vinculado (nunca pareada ou desvinculada)"})
+			m.log.Warn("restore: apagando sessão sem número vinculado", "session", row.ID, "name", row.Name, "last_jid", row.LastJID, "protected", row.Protected)
 			_ = m.db.dropSessionDB(ctx, row.ID)
 			_ = m.store.delete(ctx, row.ID)
 			continue
 		}
 		if _, err := types.ParseJID(row.JID); err != nil {
+			m.recordDeletion(ctx, deletionRecord{SessionID: row.ID, Name: row.Name, JID: row.JID, Origin: originRestoreBadJID,
+				Detail: "ao reiniciar: JID ilegível"})
 			m.log.Warn("dropping session with unparseable jid", "session", row.ID, "jid", row.JID)
 			_ = m.db.dropSessionDB(ctx, row.ID)
 			_ = m.store.delete(ctx, row.ID)
@@ -213,6 +222,8 @@ func (m *SessionManager) Restore(ctx context.Context) error {
 		}
 		device, err := container.GetFirstDevice(ctx)
 		if err != nil || device == nil || device.ID == nil {
+			m.recordDeletion(ctx, deletionRecord{SessionID: row.ID, Name: row.Name, JID: row.JID, Origin: originRestoreNoDevice,
+				Detail: fmt.Sprintf("ao reiniciar: sem dispositivo salvo (err=%v)", err)})
 			m.log.Warn("dropping session with no stored device", "session", row.ID, "jid", row.JID, "err", err)
 			_ = db.Close()
 			_ = m.db.dropSessionDB(ctx, row.ID)
@@ -228,6 +239,7 @@ func (m *SessionManager) Restore(ctx context.Context) error {
 		}
 		s.waContainer = container
 		s.waDB = db
+		s.protected.Store(row.Protected)
 		// backfill de credenciais SIP para sessões criadas antes do recurso.
 		if row.SIPUser == "" {
 			row.SIPUser = "wa_" + genSIPCredential(4)
@@ -302,11 +314,23 @@ func (m *SessionManager) Create(name string) (string, error) {
 	return id, nil
 }
 
-func (m *SessionManager) Delete(ctx context.Context, id string) error {
+// Delete apaga a sessão. origin diz quem pediu (API, limpeza automática...) e
+// fica em session_deletions ANTES do apagamento, para sobreviver a restart.
+func (m *SessionManager) Delete(ctx context.Context, id string, origin deleteOrigin) error {
 	s, ok := m.Get(id)
 	if !ok {
 		return fmt.Errorf("no session %s", id)
 	}
+	name, jid := s.displayName(), ""
+	if s.client != nil && s.client.Store != nil && s.client.Store.ID != nil {
+		jid = s.client.Store.ID.String()
+	}
+	if jid == "" {
+		s.mu.Lock()
+		jid = s.lastJID
+		s.mu.Unlock()
+	}
+	m.recordDeletion(ctx, deletionRecord{SessionID: id, Name: name, JID: jid, Origin: origin.Kind, Detail: origin.Detail})
 	if s.client.Store.ID != nil {
 		if err := s.client.Logout(ctx); err != nil {
 			m.log.Warn("logout failed; deleting locally", "session", id, "err", err)
@@ -330,7 +354,7 @@ func (m *SessionManager) Delete(ctx context.Context, id string) error {
 	_ = m.store.deleteOutboxForSession(ctx, id)
 	_ = m.store.deleteCWRefsForSession(ctx, id)
 	m.broker.emitSessionList(m.infos())
-	m.log.Info("session deleted", "session", id)
+	m.log.Info("session deleted", "session", id, "name", name, "jid", jid, "origin", origin.Kind, "detail", origin.Detail)
 	return nil
 }
 

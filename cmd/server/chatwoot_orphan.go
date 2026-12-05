@@ -9,29 +9,42 @@ import (
 	"time"
 )
 
-// Inbox excluída no Chatwoot -> número desvinculado; sessão apagada 24 h depois.
+// Inbox excluída no Chatwoot -> número desvinculado; sessão apagada depois do
+// prazo configurado.
+//
+// Valores configuráveis (Configurações → "Limpieza de números", tabela
+// callfull_settings; ver cleanup_settings.go), com o padrão entre parênteses:
+//   - orphan_cleanup_enabled (true): false = não desvincula nem apaga nada;
+//   - orphan_grace_hours (168 = 7 dias; 24–720): espera entre desvincular e apagar;
+//   - orphan_sweep_hours (12; 1–48): de quanto em quanto se conferem as inboxes;
+//   - orphan_logout (true): desvincula o número ao detectar a inbox excluída; se
+//     false, só marca e apaga ao vencer o prazo.
 //
 // O Chatwoot não avisa quando uma inbox é excluída. O AstraCalls confere:
 //   - na hora, quando uma entrega ao Chatwoot falha (no máximo 1x a cada 30 min
 //     por sessão), e
-//   - de reserva, a cada 12 h, para números sem movimento.
+//   - de reserva, a cada orphan_sweep_hours, para números sem movimento.
 //
 // Só um 404 conta (rede, 5xx, 401 não), confirmado por uma segunda consulta
 // alguns minutos depois, e só para inboxes que o AstraCalls JÁ VIU existir (uma
 // sessão com config antiga nunca é tocada). Confirmado: desvincula o número do
 // WhatsApp (para de receber e de gerar erros) e marca a sessão como órfã. A
-// sessão (config, chaves, histórico) fica 24 h esperando: se nesse tempo for
-// religada a uma inbox nova (provisioner → "Recuperar", com QR), segue igual.
-// Passadas 24 h, é apagada por completo. Tudo fica no banco: sobrevive a restart.
+// sessão (config, chaves, histórico) fica esperando orphan_grace_hours: se nesse
+// tempo for religada a uma inbox nova (provisioner → "Recuperar", com QR), segue
+// igual. Passado o prazo, é apagada por completo. Tudo fica no banco: sobrevive
+// a restart.
+//
+// NUNCA entram na limpeza: sessões protegidas (sessions.protected) e sessões sem
+// config de Chatwoot válida (números só para coletar conversas). Se uma sessão já
+// marcada órfã fica protegida ou perde o Chatwoot, a marca é limpa e ela não é
+// apagada. Cada apagamento fica em session_deletions com a origem.
 //
 // Recuperar = ligar a sessão a outra inbox E vincular o número de novo (QR). O
-// prazo de 24 h só para quando o número volta a conectar: trocar a inbox sem
-// escanear o QR (recuperação começada e abandonada) não salva a sessão.
+// prazo só para quando o número volta a conectar: trocar a inbox sem escanear o
+// QR (recuperação começada e abandonada) não salva a sessão.
 
 var (
-	orphanSweepEvery   = 12 * time.Hour
 	orphanPurgeEvery   = time.Hour // só consulta o banco local
-	orphanGrace        = 24 * time.Hour
 	orphanConfirmAfter = 3 * time.Minute
 	orphanSoonEvery    = 30 * time.Minute
 )
@@ -194,7 +207,7 @@ func (s *Session) inboxCheckSoon() {
 var (
 	orphanSleep  func(ctx context.Context, d time.Duration) bool
 	orphanLogout func(m *SessionManager, ctx context.Context, id string) error
-	orphanDelete func(m *SessionManager, ctx context.Context, id string) error
+	orphanDelete func(m *SessionManager, ctx context.Context, id string, origin deleteOrigin) error
 	// orphanLinked: o número está vinculado (pareado) de novo.
 	orphanLinked func(s *Session) bool
 )
@@ -202,7 +215,9 @@ var (
 func init() { // em init() para não criar ciclo de inicialização com os métodos
 	orphanSleep = sleepCtx
 	orphanLogout = func(m *SessionManager, ctx context.Context, id string) error { return m.Logout(ctx, id) }
-	orphanDelete = func(m *SessionManager, ctx context.Context, id string) error { return m.Delete(ctx, id) }
+	orphanDelete = func(m *SessionManager, ctx context.Context, id string, origin deleteOrigin) error {
+		return m.Delete(ctx, id, origin)
+	}
 	orphanLinked = func(s *Session) bool {
 		return s.client != nil && s.client.Store != nil && s.client.Store.ID != nil
 	}
@@ -236,6 +251,38 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// dropOrphanMark tira a sessão da espera de exclusão (protegida, sem Chatwoot...).
+func (m *SessionManager) dropOrphanMark(ctx context.Context, s *Session, why string) {
+	st := orphanStore(m)
+	if st == nil {
+		return
+	}
+	if w, ok := st.getInboxWatch(ctx, s.id); ok && w.orphanSince != 0 {
+		if err := st.clearInboxOrphan(ctx, s.id); err == nil {
+			m.log.Info("chatwoot: marca de sessão órfã removida; não será apagada", "session", s.id, "name", s.displayName(), "motivo", why)
+		}
+	}
+}
+
+// cleanable: a limpeza pode tocar nesta sessão (não protegida e com Chatwoot).
+func (s *Session) cleanable() bool {
+	return !s.protected.Load() && s.getChatwoot().valid()
+}
+
+// sessionPhone: número da sessão (o atual ou o último conectado), "" se não houver.
+func sessionPhone(s *Session) string {
+	jid := ""
+	if s.client != nil && s.client.Store != nil && s.client.Store.ID != nil {
+		jid = s.client.Store.ID.String()
+	}
+	if jid == "" {
+		s.mu.Lock()
+		jid = s.lastJID
+		s.mu.Unlock()
+	}
+	return phoneFromJIDString(jid)
+}
+
 // checkInbox confere a inbox de uma sessão e, se ela foi excluída (404
 // confirmado, e já vista existindo), desvincula o número e marca como órfã.
 func (m *SessionManager) checkInbox(ctx context.Context, s *Session) {
@@ -245,6 +292,11 @@ func (m *SessionManager) checkInbox(ctx context.Context, s *Session) {
 	}
 	cfg := s.getChatwoot()
 	if !cfg.valid() {
+		m.dropOrphanMark(ctx, s, "sem Chatwoot")
+		return // sem Chatwoot: nunca entra na limpeza
+	}
+	if s.protected.Load() {
+		m.dropOrphanMark(ctx, s, "sessão protegida")
 		return
 	}
 	key := inboxWatchKey(cfg)
@@ -253,10 +305,22 @@ func (m *SessionManager) checkInbox(ctx context.Context, s *Session) {
 		return
 	}
 	if ok {
-		if w, found := st.getInboxWatch(ctx, s.id); !found || !w.seen || w.key != key || w.orphanSince != 0 {
+		w, found := st.getInboxWatch(ctx, s.id)
+		if !found || !w.seen || w.key != key || w.orphanSince != 0 {
 			_ = st.setInboxSeen(ctx, s.id, key)
 		}
+		if found && w.orphanSince != 0 && w.key == key && orphanLinked(s) {
+			// a inbox existe e o número segue vinculado: nunca saiu do ar (orphan_logout
+			// desligado) ou voltou; não há o que apagar.
+			if err := st.clearInboxOrphan(ctx, s.id); err == nil {
+				s.log.Info("chatwoot: sessão órfã recuperada (inbox existe e o número segue vinculado)", "session", s.id)
+			}
+		}
 		return
+	}
+	cs := m.cleanupCfg()
+	if !cs.Enabled {
+		return // limpeza desligada: não toca em nada
 	}
 	w, found := st.getInboxWatch(ctx, s.id)
 	if !found || !w.seen || w.key != key || w.orphanSince != 0 {
@@ -269,28 +333,43 @@ func (m *SessionManager) checkInbox(ctx context.Context, s *Session) {
 	if cfg2 := s.getChatwoot(); inboxWatchKey(cfg2) != key {
 		return // foi religada a outra inbox nesse meio-tempo
 	}
+	if !s.cleanable() {
+		return // foi protegida ou perdeu o Chatwoot nesse meio-tempo
+	}
+	cs = m.cleanupCfg() // pode ter mudado durante a espera
+	if !cs.Enabled {
+		return
+	}
 	if ok, err := cfg.inboxExists(); err != nil || ok {
 		return
 	}
-	now := time.Now().UnixMilli()
-	if err := st.setInboxOrphan(ctx, s.id, key, now); err != nil {
+	now := time.Now()
+	if err := st.setInboxOrphan(ctx, s.id, key, now.UnixMilli()); err != nil {
 		m.log.Error("chatwoot: marcar sessão órfã falhou", "session", s.id, "err", err)
 		return
 	}
-	m.log.Warn("chatwoot: inbox excluída no Chatwoot; número desvinculado, sessão apagada em 24 h se não for recuperada",
-		"session", s.id, "inbox", cfg.InboxID)
+	m.log.Warn("chatwoot: inbox excluída no Chatwoot; sessão marcada para apagar se não for recuperada",
+		"session", s.id, "name", s.displayName(), "phone", sessionPhone(s), "inbox", cfg.InboxID,
+		"purge_at", now.Add(cs.grace()).Format(time.RFC3339), "grace_hours", cs.GraceHours, "logout", cs.Logout)
+	if !cs.Logout {
+		return // só marca; o número segue vinculado até vencer o prazo
+	}
 	if err := orphanLogout(m, ctx, s.id); err != nil {
 		m.log.Warn("chatwoot: desvincular sessão órfã falhou", "session", s.id, "err", err)
 	}
 }
 
-// purgeOrphans apaga as sessões órfãs há mais de orphanGrace.
+// purgeOrphans apaga as sessões órfãs há mais do prazo configurado.
 func (m *SessionManager) purgeOrphans(ctx context.Context) {
 	st := orphanStore(m)
 	if st == nil {
 		return
 	}
-	ids, err := st.orphansBefore(ctx, time.Now().Add(-orphanGrace).UnixMilli())
+	cs := m.cleanupCfg()
+	if !cs.Enabled {
+		return
+	}
+	ids, err := st.orphansBefore(ctx, time.Now().Add(-cs.grace()).UnixMilli())
 	if err != nil {
 		return
 	}
@@ -299,30 +378,63 @@ func (m *SessionManager) purgeOrphans(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		if orphanLinked(s) {
-			// vinculado de novo (recuperada) mas a marca ficou: limpa e não apaga
-			_ = st.clearInboxOrphan(ctx, id)
+		if s.protected.Load() {
+			m.dropOrphanMark(ctx, s, "sessão protegida")
 			continue
 		}
-		m.log.Warn("chatwoot: sessão órfã há mais de 24 h; apagando", "session", id)
-		if err := orphanDelete(m, ctx, id); err != nil {
+		cfg := s.getChatwoot()
+		if !cfg.valid() {
+			m.dropOrphanMark(ctx, s, "sem Chatwoot")
+			continue
+		}
+		if orphanLinked(s) {
+			if cs.Logout {
+				// vinculado de novo (recuperada) mas a marca ficou: limpa e não apaga
+				_ = st.clearInboxOrphan(ctx, id)
+				continue
+			}
+			// orphan_logout desligado: o número segue vinculado de propósito. Só apaga
+			// se a inbox continua excluída (404); se voltou a existir, foi recuperada.
+			exists, err := cfg.inboxExists()
+			if err != nil {
+				continue
+			}
+			if exists {
+				_ = st.clearInboxOrphan(ctx, id)
+				continue
+			}
+		}
+		since := int64(0)
+		if w, ok := st.getInboxWatch(ctx, id); ok {
+			since = w.orphanSince
+		}
+		origin := deleteOrigin{Kind: originOrphanCleanup, Detail: fmt.Sprintf(
+			"inbox=%d chatwoot=%s account=%d orphan_since=%s grace_hours=%d",
+			cfg.InboxID, cfg.URL, cfg.AccountID, time.UnixMilli(since).UTC().Format(time.RFC3339), cs.GraceHours)}
+		m.log.Warn("chatwoot: sessão órfã passou do prazo; apagando",
+			"session", id, "name", s.displayName(), "phone", sessionPhone(s), "inbox", cfg.InboxID, "grace_hours", cs.GraceHours)
+		if err := orphanDelete(m, ctx, id, origin); err != nil {
 			m.log.Error("chatwoot: apagar sessão órfã falhou", "session", id, "err", err)
 		}
 	}
 }
 
 func (m *SessionManager) runOrphanInboxCheck(ctx context.Context) {
-	sweep := time.NewTicker(orphanSweepEvery)
+	m.loadCleanup(ctx)
+	sweep := time.NewTicker(m.cleanupCfg().sweep())
 	purge := time.NewTicker(orphanPurgeEvery)
 	defer sweep.Stop()
 	defer purge.Stop()
-	// ao subir: registra as inboxes que existem (sem esperar 12 h) e limpa vencidas
+	changed := m.cleanup.notify()
+	// ao subir: registra as inboxes que existem (sem esperar o intervalo) e limpa vencidas
 	m.sweepInboxes(ctx)
 	m.purgeOrphans(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-changed:
+			sweep.Reset(m.cleanupCfg().sweep()) // configuração salva: reprograma sem reiniciar
 		case <-sweep.C:
 			m.sweepInboxes(ctx)
 		case <-purge.C:
@@ -370,7 +482,7 @@ func (s *server) handleListOrphans(w http.ResponseWriter, r *http.Request) {
 		out = append(out, orphanRow{
 			SessionID: id, Name: in.Name, Phone: phoneFromJIDString(jid),
 			ChatwootURL: cfg.URL, AccountID: cfg.AccountID,
-			OrphanSince: since, PurgeAt: since + orphanGrace.Milliseconds(),
+			OrphanSince: since, PurgeAt: since + m.cleanupCfg().grace().Milliseconds(),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"orphans": out})

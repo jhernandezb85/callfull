@@ -32,6 +32,9 @@ import (
 )
 
 type Session struct {
+	// protected: a limpeza automática (chatwoot_orphan.go) nunca desvincula nem apaga.
+	protected atomic.Bool
+
 	id     string
 	name   string // nome no painel; ler com displayName() (pode ser renomeado)
 	nameMu sync.RWMutex
@@ -1126,6 +1129,7 @@ func (s *Session) info() SessionInfo {
 		SIPExtEnabled: extEnabled, SIPExtHost: extHost, SIPExtPort: extPort,
 		SIPExtUser: extUser, SIPExtPass: extPass, SIPExtDest: extDest, SIPExtProxy: extProxy,
 		SIPExtStatus: extStatus, SIPExtError: extErr, SIPExtInboundMode: inboundMode,
+		Protected: s.protected.Load(),
 	}
 }
 

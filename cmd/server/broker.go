@@ -63,6 +63,8 @@ type SessionInfo struct {
 	SIPExtError   string `json:"sip_ext_error"`
 	// modo do INVITE entrante: originate | agent | auto.
 	SIPExtInboundMode string `json:"sip_ext_inbound_mode"`
+	// protegida da limpeza automática de números.
+	Protected bool `json:"protected"`
 }
 
 type subscriber struct {
