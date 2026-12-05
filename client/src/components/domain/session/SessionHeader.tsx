@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader2, Power, QrCode, Mic, Copy, Check, Phone } from "lucide-react";
+import { Loader2, Power, QrCode, Mic, Copy, Check, Phone, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { OptionsDialog } from "./OptionsDialog";
 import { ProxyDialog } from "./ProxyDialog";
 import { SIPDialog } from "./SIPDialog";
 import { WebhookDialog } from "./WebhookDialog";
-import { logoutSession, pairSession, setRecording } from "@/services/sessions";
+import { logoutSession, pairSession, setProtected, setRecording } from "@/services/sessions";
 import { phoneFromJid } from "@/utils/format";
 import type { SessionInfo, SessionState } from "@/types/session";
 
@@ -36,6 +36,7 @@ const statusVariant: Record<SessionState, "success" | "secondary" | "muted" | "d
 export const SessionHeader = ({ session }: { session: SessionInfo }) => {
   const [busy, setBusy] = useState(false);
   const [recBusy, setRecBusy] = useState(false);
+  const [protBusy, setProtBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const copyId = async () => {
@@ -56,6 +57,17 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
       toast.error((e as Error).message);
     } finally {
       setRecBusy(false);
+    }
+  };
+
+  const toggleProtected = async (value: boolean) => {
+    setProtBusy(true);
+    try {
+      await setProtected(session.id, value);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setProtBusy(false);
     }
   };
 
@@ -103,6 +115,19 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
         </button>
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2">
+        <label
+          className="mr-1 flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
+          title="Una cuenta protegida nunca se desvincula ni se borra sola. Solo se borra a mano."
+        >
+          <ShieldCheck className={session.protected ? "h-4 w-4 text-emerald-600" : "h-4 w-4"} />
+          <span className="hidden sm:inline">Proteger (no limpiar automáticamente)</span>
+          <Switch
+            checked={!!session.protected}
+            onCheckedChange={toggleProtected}
+            disabled={protBusy}
+            aria-label="Proteger esta cuenta de la limpieza automática"
+          />
+        </label>
         {session.paired && (
           <label className="mr-1 flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
             <Mic className="h-4 w-4" />

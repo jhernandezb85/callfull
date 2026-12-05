@@ -1,20 +1,33 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Bot, Unlink, Server, KeyRound, BookOpen, Clock } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Bot, Unlink, Server, KeyRound, BookOpen, Clock, Eraser, History } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { McpKeys } from "@/components/domain/session/McpDialog";
 import { apiGet } from "@/lib/api";
+import {
+  CLEANUP_LIMITS,
+  ORIGIN_LABEL,
+  getCleanupSettings,
+  listDeletions,
+  putCleanupSettings,
+  type CleanupSettings,
+} from "@/services/cleanup";
 import { EXTENSION_DOWNLOAD_URL } from "@/lib/passkey";
 import { cn } from "@/lib/utils";
 import { useSessions } from "@/stores/sessions";
 
-type Tab = "mcp" | "orphans" | "system";
+type Tab = "mcp" | "cleanup" | "orphans" | "deleted" | "system";
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "mcp", label: "MCP", icon: <Bot className="h-4 w-4" /> },
+  { id: "cleanup", label: "Limpieza de números", icon: <Eraser className="h-4 w-4" /> },
   { id: "orphans", label: "Números desvinculados", icon: <Unlink className="h-4 w-4" /> },
+  { id: "deleted", label: "Números borrados", icon: <History className="h-4 w-4" /> },
   { id: "system", label: "Sistema", icon: <Server className="h-4 w-4" /> },
 ];
 
@@ -59,7 +72,9 @@ export const SettingsPage = () => {
       </nav>
       <div className="min-w-0 flex-1">
         {tab === "mcp" && <McpTab />}
+        {tab === "cleanup" && <CleanupTab />}
         {tab === "orphans" && <OrphansTab />}
+        {tab === "deleted" && <DeletedTab />}
         {tab === "system" && <SystemTab />}
       </div>
     </div>
@@ -113,6 +128,173 @@ const useNow = (every: number) => {
   return now;
 };
 
+const fmtGrace = (h: number) => (h % 24 === 0 ? `${h / 24} ${h / 24 === 1 ? "día" : "días"}` : `${h} horas`);
+
+// ---------- Limpieza de números ----------
+const CleanupTab = () => {
+  const qc = useQueryClient();
+  const { data, isLoading, isError } = useQuery({ queryKey: ["cleanup-settings"], queryFn: getCleanupSettings });
+  const [form, setForm] = useState<CleanupSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (data) setForm(data);
+  }, [data]);
+
+  const L = CLEANUP_LIMITS;
+  const num = (v: string) => (v === "" ? NaN : Number(v));
+  const valid =
+    !!form &&
+    Number.isInteger(form.orphan_grace_hours) &&
+    form.orphan_grace_hours >= L.graceMin &&
+    form.orphan_grace_hours <= L.graceMax &&
+    Number.isInteger(form.orphan_sweep_hours) &&
+    form.orphan_sweep_hours >= L.sweepMin &&
+    form.orphan_sweep_hours <= L.sweepMax;
+  const dirty = !!form && !!data && JSON.stringify(form) !== JSON.stringify(data);
+
+  const save = async () => {
+    if (!form || !valid) return;
+    setSaving(true);
+    try {
+      const saved = await putCleanupSettings(form);
+      qc.setQueryData(["cleanup-settings"], saved);
+      void qc.invalidateQueries({ queryKey: ["orphans"] });
+      toast.success("Configuración guardada");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Limpieza de números</CardTitle>
+        <CardDescription>
+          Si la bandeja de Chatwoot de un número se borra, el número se desvincula y la sesión se borra pasado este plazo.
+          Los números protegidos o sin Chatwoot nunca se tocan.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {isLoading && <p className="text-sm text-muted-foreground">Cargando…</p>}
+        {isError && <p className="text-sm text-destructive">No se pudo cargar la configuración.</p>}
+        {form && (
+          <>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>
+                <span className="font-medium">Limpieza automática activada</span>
+                <span className="block text-xs text-muted-foreground">
+                  Apagada: no se desvincula ni se borra ningún número por bandeja borrada.
+                </span>
+              </span>
+              <Switch
+                checked={form.orphan_cleanup_enabled}
+                onCheckedChange={(v) => setForm({ ...form, orphan_cleanup_enabled: v })}
+                aria-label="Limpieza automática activada"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>
+                <span className="font-medium">Desvincular el número al detectar la bandeja borrada</span>
+                <span className="block text-xs text-muted-foreground">
+                  Apagado: solo se marca la cuenta y se borra al vencer el plazo (el número sigue vinculado).
+                </span>
+              </span>
+              <Switch
+                checked={form.orphan_logout}
+                onCheckedChange={(v) => setForm({ ...form, orphan_logout: v })}
+                aria-label="Desvincular el número al detectar la bandeja borrada"
+              />
+            </label>
+            <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
+              <span>
+                <span className="font-medium">Horas entre desvincular y borrar</span>
+                <span className="block text-xs text-muted-foreground">
+                  De {L.graceMin} a {L.graceMax} horas (por defecto 168 = 7 días).
+                </span>
+              </span>
+              <Input
+                type="number"
+                min={L.graceMin}
+                max={L.graceMax}
+                className="w-28"
+                value={Number.isNaN(form.orphan_grace_hours) ? "" : form.orphan_grace_hours}
+                onChange={(e) => setForm({ ...form, orphan_grace_hours: num(e.target.value) })}
+              />
+            </label>
+            <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
+              <span>
+                <span className="font-medium">Horas entre revisiones de las bandejas</span>
+                <span className="block text-xs text-muted-foreground">
+                  De {L.sweepMin} a {L.sweepMax} horas (por defecto 12).
+                </span>
+              </span>
+              <Input
+                type="number"
+                min={L.sweepMin}
+                max={L.sweepMax}
+                className="w-28"
+                value={Number.isNaN(form.orphan_sweep_hours) ? "" : form.orphan_sweep_hours}
+                onChange={(e) => setForm({ ...form, orphan_sweep_hours: num(e.target.value) })}
+              />
+            </label>
+            {!valid && <p className="text-xs text-destructive">Revisa los valores: están fuera del rango permitido.</p>}
+            <div className="flex justify-end">
+              <Button onClick={save} disabled={!dirty || !valid || saving}>
+                Guardar
+              </Button>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+};
+
+// ---------- Números borrados ----------
+const DeletedTab = () => {
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["deletions"],
+    queryFn: () => listDeletions(50),
+    refetchInterval: 60_000,
+  });
+  const rows = data ?? [];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Números borrados</CardTitle>
+        <CardDescription>
+          Las últimas 50 cuentas que se borraron, con su origen (quién o qué las borró). Este registro se guarda en la
+          base de datos y sobrevive a los reinicios.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {isLoading && <p className="text-sm text-muted-foreground">Cargando…</p>}
+        {isError && <p className="text-sm text-destructive">No se pudo cargar el registro.</p>}
+        {!isLoading && !isError && rows.length === 0 && (
+          <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+            Todavía no se ha borrado ningún número.
+          </p>
+        )}
+        {rows.map((d) => (
+          <div key={d.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3">
+            <div className="min-w-0 space-y-1">
+              <p className="text-sm font-medium">{d.name || d.sessionId}</p>
+              {d.phone && <p className="font-mono text-xs text-muted-foreground">+{d.phone}</p>}
+              {d.detail && <p className="break-all text-xs text-muted-foreground">{d.detail}</p>}
+            </div>
+            <div className="space-y-1 text-right">
+              <Badge variant={d.origin === "api" ? "secondary" : "destructive"}>{ORIGIN_LABEL[d.origin] ?? d.origin}</Badge>
+              <p className="text-xs text-muted-foreground">{fmtDateTime(d.deletedAt)}</p>
+            </div>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+};
+
 const OrphansTab = () => {
   const now = useNow(30_000);
   const { data, isLoading, isError } = useQuery({
@@ -120,6 +302,7 @@ const OrphansTab = () => {
     queryFn: () => apiGet<{ orphans: Orphan[] }>("/api/orphans"),
     refetchInterval: 60_000,
   });
+  const { data: cleanup } = useQuery({ queryKey: ["cleanup-settings"], queryFn: getCleanupSettings });
   const rows = [...(data?.orphans ?? [])].sort((a, b) => a.purgeAt - b.purgeAt);
 
   return (
@@ -128,8 +311,9 @@ const OrphansTab = () => {
         <CardTitle>Números desvinculados</CardTitle>
         <CardDescription>
           Cuando se borra la bandeja de Chatwoot de una cuenta, AstraCalls desvincula el número de WhatsApp (el
-          dispositivo vinculado se cierra) y guarda la cuenta 24 horas. Pasado ese plazo se borra junto con su historial
-          y ya no es recuperable.
+          dispositivo vinculado se cierra) y guarda la cuenta
+          {cleanup ? ` ${fmtGrace(cleanup.orphan_grace_hours)}` : " el plazo configurado"}. Pasado ese plazo se borra
+          junto con su historial y ya no es recuperable. Los números protegidos o sin Chatwoot nunca se tocan.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">

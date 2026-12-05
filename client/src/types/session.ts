@@ -14,6 +14,8 @@ export type SessionInfo = {
   state: SessionState;
   paired: boolean;
   recording: boolean;
+  /** Protegida: la limpieza automática nunca la desvincula ni la borra. */
+  protected?: boolean;
   sip_user?: string;
   sip_pass?: string;
   sip_url?: string;

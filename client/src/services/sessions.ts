@@ -54,6 +54,9 @@ export const setRecording = async (id: string, enabled: boolean): Promise<void> 
   if (!r.ok) throw new Error(`recording ${r.status}`);
 };
 
+export const setProtected = (id: string, value: boolean) =>
+  apiPut<{ protected: boolean }>(`/api/sessions/${id}/protected`, { protected: value });
+
 export const getProxy = (id: string) =>
   apiGet<{ proxy: string; enabled: boolean }>(`/api/sessions/${id}/proxy`);
 

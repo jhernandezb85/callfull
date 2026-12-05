@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader2, Plus, Trash2, Pencil, Settings } from "lucide-react";
+import { Loader2, Plus, Trash2, Pencil, Settings, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -121,7 +121,14 @@ export const Sidebar = ({ onNavigate }: { onNavigate?: () => void }) => {
                   className="w-full rounded-md border bg-background px-1.5 py-0.5 text-sm font-medium text-foreground outline-none focus:ring-1 focus:ring-primary"
                 />
               ) : (
-                <p className="truncate font-medium">{s.name}</p>
+                <p className="flex items-center gap-1 truncate font-medium">
+                  <span className="truncate">{s.name}</span>
+                  {s.protected && (
+                    <span title="Protegida: la limpieza automática no la toca" className="shrink-0">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-label="Protegida" />
+                    </span>
+                  )}
+                </p>
               )}
               {phoneFromJid(s.jid) ? (
                 <p className="truncate text-xs text-muted-foreground">{phoneFromJid(s.jid)}</p>
