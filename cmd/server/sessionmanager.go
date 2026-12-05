@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,8 @@ import (
 	"sync"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	waLog "go.mau.fi/whatsmeow/util/log"
 )
@@ -37,6 +40,10 @@ type SessionManager struct {
 	// limpeza automática de números (ver chatwoot_orphan.go e cleanup_settings.go)
 	cleanup cleanupHolder
 	persist cleanupPersist // nil = usa m.store (trocável nos testes)
+	// listRows: nil = m.store.list (trocável nos testes de Restore)
+	listRows func(ctx context.Context) ([]sessionRow, error)
+	// openContainer: nil = m.db.openSessionContainer (trocável nos testes de Restore)
+	openContainer func(ctx context.Context, id string) (*sqlstore.Container, *sql.DB, error)
 
 	mu       sync.RWMutex
 	sessions map[string]*Session
@@ -193,42 +200,49 @@ func (m *SessionManager) infos() []SessionInfo {
 	return out
 }
 
+// Restore recria no arranque as sessões guardadas. NUNCA apaga uma sessão: se o
+// número não está vinculado (nunca pareada, desvinculada pelo painel ou pelo
+// celular, JID ilegível, sem dispositivo salvo), ela volta como "logged_out", com
+// um dispositivo novo, para poder ser vinculada de novo (Reactivar/Pair).
 func (m *SessionManager) Restore(ctx context.Context) error {
-	rows, err := m.store.list(ctx)
+	list := m.listRows
+	if list == nil {
+		list = m.store.list
+	}
+	rows, err := list(ctx)
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
-		if row.JID == "" {
-			m.recordDeletion(ctx, deletionRecord{SessionID: row.ID, Name: row.Name, JID: row.LastJID, Origin: originRestoreUnpaired,
-				Detail: "ao reiniciar: sessão sem número vinculado (nunca pareada ou desvinculada)"})
-			m.log.Warn("restore: apagando sessão sem número vinculado", "session", row.ID, "name", row.Name, "last_jid", row.LastJID, "protected", row.Protected)
-			_ = m.db.dropSessionDB(ctx, row.ID)
-			_ = m.store.delete(ctx, row.ID)
-			continue
-		}
-		if _, err := types.ParseJID(row.JID); err != nil {
-			m.recordDeletion(ctx, deletionRecord{SessionID: row.ID, Name: row.Name, JID: row.JID, Origin: originRestoreBadJID,
-				Detail: "ao reiniciar: JID ilegível"})
-			m.log.Warn("dropping session with unparseable jid", "session", row.ID, "jid", row.JID)
-			_ = m.db.dropSessionDB(ctx, row.ID)
-			_ = m.store.delete(ctx, row.ID)
-			continue
-		}
-		container, db, err := m.db.openSessionContainer(ctx, row.ID)
+		container, db, err := m.openSessionContainerFn()(ctx, row.ID)
 		if err != nil {
+			// não dá para abrir o banco da sessão: não se apaga nada, fica como estava.
 			m.log.Error("opening session database failed", "session", row.ID, "err", err)
 			continue
 		}
-		device, err := container.GetFirstDevice(ctx)
-		if err != nil || device == nil || device.ID == nil {
-			m.recordDeletion(ctx, deletionRecord{SessionID: row.ID, Name: row.Name, JID: row.JID, Origin: originRestoreNoDevice,
-				Detail: fmt.Sprintf("ao reiniciar: sem dispositivo salvo (err=%v)", err)})
-			m.log.Warn("dropping session with no stored device", "session", row.ID, "jid", row.JID, "err", err)
-			_ = db.Close()
-			_ = m.db.dropSessionDB(ctx, row.ID)
-			_ = m.store.delete(ctx, row.ID)
-			continue
+		reason := ""
+		var device *store.Device
+		switch {
+		case row.JID == "":
+			reason = "sem número vinculado (nunca pareada ou desvinculada)"
+		default:
+			if _, err := types.ParseJID(row.JID); err != nil {
+				reason = "JID ilegível"
+				break
+			}
+			device, err = container.GetFirstDevice(ctx)
+			if err != nil {
+				// erro ao ler o banco: não se sabe se há dispositivo; não se registra nem se apaga.
+				m.log.Error("restore: ler dispositivo da sessão falhou", "session", row.ID, "err", err)
+				_ = db.Close()
+				continue
+			}
+			if device == nil || device.ID == nil {
+				reason = "sem dispositivo salvo (o celular desvinculou o número)"
+			}
+		}
+		if reason != "" {
+			device = container.NewDevice()
 		}
 		client := whatsmeow.NewClient(device, m.waLogger)
 		s := newSession(m, row.ID, row.Name, client)
@@ -239,40 +253,13 @@ func (m *SessionManager) Restore(ctx context.Context) error {
 		}
 		s.waContainer = container
 		s.waDB = db
-		s.protected.Store(row.Protected)
-		// backfill de credenciais SIP para sessões criadas antes do recurso.
-		if row.SIPUser == "" {
-			row.SIPUser = "wa_" + genSIPCredential(4)
-			row.SIPPass = genSIPCredential(12)
-			_ = m.store.setSIP(ctx, row.ID, row.SIPUser, row.SIPPass)
-		}
-		s.SIPUser = row.SIPUser
-		s.SIPPass = row.SIPPass
-		var agent sipAgentOpts
-		if row.SIPExtOpts != "" {
-			_ = json.Unmarshal([]byte(row.SIPExtOpts), &agent)
-		}
-		s.setSIPExt(sipExtConfig{
-			Enabled: row.SIPExtEnabled, Host: row.SIPExtHost, Port: row.SIPExtPort,
-			User: row.SIPExtUser, Pass: row.SIPExtPass, Dest: row.SIPExtDest, Proxy: row.SIPExtProxy,
-			Agent: agent,
-		})
-		s.loadWebhooks(row)
-		s.setRecording(row.Recording)
-		s.setProxy(row.Proxy)
-		if row.Options != "" {
-			var opts sessionOptions
-			if json.Unmarshal([]byte(row.Options), &opts) == nil {
-				s.setOptions(opts)
-			}
-		}
-		if row.Chatwoot != "" {
-			var cfg ChatwootConfig
-			if json.Unmarshal([]byte(row.Chatwoot), &cfg) == nil {
-				s.setChatwoot(cfg)
-			}
-		}
+		m.applyRow(ctx, s, row)
 		m.register(s)
+		if reason != "" {
+			m.log.Warn("sesión restaurada sin vinculación", "session", row.ID, "name", row.Name, "last_jid", row.LastJID, "motivo", reason)
+			s.setAuth(AuthSnapshot{State: "logged_out", Paired: false})
+			continue
+		}
 		if m.sipExtApply != nil && s.SIPExtEnabled {
 			m.sipExtApply(s) // modelo 2: retoma o registro no PBX externo
 		}
@@ -283,6 +270,51 @@ func (m *SessionManager) Restore(ctx context.Context) error {
 	m.broker.emitSessionList(m.infos())
 	m.log.Info("sessions restored", "count", len(m.infos()))
 	return nil
+}
+
+// openSessionContainerFn: abre o banco do whatsmeow da sessão (trocável nos testes).
+func (m *SessionManager) openSessionContainerFn() func(context.Context, string) (*sqlstore.Container, *sql.DB, error) {
+	if m.openContainer != nil {
+		return m.openContainer
+	}
+	return m.db.openSessionContainer
+}
+
+// applyRow aplica à sessão restaurada a config guardada no banco principal.
+func (m *SessionManager) applyRow(ctx context.Context, s *Session, row sessionRow) {
+	s.protected.Store(row.Protected)
+	// backfill de credenciais SIP para sessões criadas antes do recurso.
+	if row.SIPUser == "" {
+		row.SIPUser = "wa_" + genSIPCredential(4)
+		row.SIPPass = genSIPCredential(12)
+		_ = m.store.setSIP(ctx, row.ID, row.SIPUser, row.SIPPass)
+	}
+	s.SIPUser = row.SIPUser
+	s.SIPPass = row.SIPPass
+	var agent sipAgentOpts
+	if row.SIPExtOpts != "" {
+		_ = json.Unmarshal([]byte(row.SIPExtOpts), &agent)
+	}
+	s.setSIPExt(sipExtConfig{
+		Enabled: row.SIPExtEnabled, Host: row.SIPExtHost, Port: row.SIPExtPort,
+		User: row.SIPExtUser, Pass: row.SIPExtPass, Dest: row.SIPExtDest, Proxy: row.SIPExtProxy,
+		Agent: agent,
+	})
+	s.loadWebhooks(row)
+	s.setRecording(row.Recording)
+	s.setProxy(row.Proxy)
+	if row.Options != "" {
+		var opts sessionOptions
+		if json.Unmarshal([]byte(row.Options), &opts) == nil {
+			s.setOptions(opts)
+		}
+	}
+	if row.Chatwoot != "" {
+		var cfg ChatwootConfig
+		if json.Unmarshal([]byte(row.Chatwoot), &cfg) == nil {
+			s.setChatwoot(cfg)
+		}
+	}
 }
 
 func (m *SessionManager) Create(name string) (string, error) {

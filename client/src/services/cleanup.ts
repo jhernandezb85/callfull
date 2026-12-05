@@ -32,7 +32,4 @@ export const listDeletions = (limit = 50) =>
 export const ORIGIN_LABEL: Record<string, string> = {
   api: "API / panel",
   orphan_cleanup: "Limpieza automática",
-  restore_unpaired: "Al reiniciar: sin número vinculado",
-  restore_bad_jid: "Al reiniciar: JID ilegible",
-  restore_no_device: "Al reiniciar: sin dispositivo guardado",
 };

@@ -115,11 +115,6 @@ type deleteOrigin struct {
 const (
 	originAPI           = "api"
 	originOrphanCleanup = "orphan_cleanup"
-	// caminhos do Restore (ao subir): sessão sem número vinculado, JID ilegível ou
-	// sem dispositivo salvo.
-	originRestoreUnpaired = "restore_unpaired"
-	originRestoreBadJID   = "restore_bad_jid"
-	originRestoreNoDevice = "restore_no_device"
 )
 
 type deletionRecord struct {
