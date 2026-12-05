@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Loader2, Power, QrCode, Mic, Copy, Check, Phone, ShieldCheck } from "lucide-react";
+import { Loader2, Power, QrCode, Mic, Copy, Check, Phone, ShieldCheck, Info } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ChatwootDialog } from "./ChatwootDialog";
 import { FormsDialog } from "./FormsDialog";
 import { McpDialog } from "./McpDialog";
@@ -38,6 +39,7 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
   const [recBusy, setRecBusy] = useState(false);
   const [protBusy, setProtBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [protHint, setProtHint] = useState(false);
 
   const copyId = async () => {
     try {
@@ -115,19 +117,36 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
         </button>
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <label
-          className="mr-1 flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
-          title="Un número protegido nunca se borra automáticamente, aunque se borre su bandeja en ChatFull."
-        >
-          <ShieldCheck className={session.protected ? "h-4 w-4 text-emerald-600" : "h-4 w-4"} />
-          <span className="hidden sm:inline">Proteger (no limpiar automáticamente)</span>
-          <Switch
-            checked={!!session.protected}
-            onCheckedChange={toggleProtected}
-            disabled={protBusy}
-            aria-label="Proteger esta cuenta de la limpieza automática"
-          />
-        </label>
+        <div className="mr-1 flex items-center gap-2 text-sm text-muted-foreground">
+          <label className="flex cursor-pointer items-center gap-2">
+            <ShieldCheck className={session.protected ? "h-4 w-4 text-emerald-600" : "h-4 w-4"} />
+            <span className="hidden sm:inline">Proteger</span>
+            <Switch
+              checked={!!session.protected}
+              onCheckedChange={toggleProtected}
+              disabled={protBusy}
+              aria-label="Proteger esta cuenta de la limpieza automática"
+            />
+          </label>
+          <Tooltip open={protHint} onOpenChange={setProtHint}>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="rounded-full text-muted-foreground hover:text-foreground"
+                aria-label="Qué significa proteger"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setProtHint((v) => !v);
+                }}
+              >
+                <Info className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">
+              Un número protegido nunca se borra automáticamente, aunque se borre su bandeja en ChatFull.
+            </TooltipContent>
+          </Tooltip>
+        </div>
         {session.paired && (
           <label className="mr-1 flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
             <Mic className="h-4 w-4" />
