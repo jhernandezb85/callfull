@@ -15,7 +15,7 @@ import (
 // Valores configuráveis (Configurações → "Limpieza de números", tabela
 // callfull_settings; ver cleanup_settings.go), com o padrão entre parênteses:
 //   - orphan_cleanup_enabled (true): false = não desvincula nem apaga nada;
-//   - orphan_grace_hours (168 = 7 dias; 24–720): espera entre desvincular e apagar;
+//   - orphan_grace_hours (720 = 30 dias; 24–2160): espera entre desvincular e apagar;
 //   - orphan_sweep_hours (12; 1–48): de quanto em quanto se conferem as inboxes;
 //   - orphan_logout (true): desvincula o número ao detectar a inbox excluída; se
 //     false, só marca e apaga ao vencer o prazo.

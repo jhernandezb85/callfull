@@ -29,7 +29,7 @@ const (
 	cleanupKeyLogout  = "orphan_logout"
 
 	cleanupGraceMin = 24
-	cleanupGraceMax = 720
+	cleanupGraceMax = 2160
 	cleanupSweepMin = 1
 	cleanupSweepMax = 48
 
@@ -50,7 +50,7 @@ type cleanupSettings struct {
 	Logout bool `json:"orphan_logout"`
 }
 
-var defaultCleanup = cleanupSettings{Enabled: true, GraceHours: 168, SweepHours: 12, Logout: true}
+var defaultCleanup = cleanupSettings{Enabled: true, GraceHours: 720, SweepHours: 12, Logout: true}
 
 func (c cleanupSettings) grace() time.Duration { return time.Duration(c.GraceHours) * time.Hour }
 func (c cleanupSettings) sweep() time.Duration { return time.Duration(c.SweepHours) * time.Hour }

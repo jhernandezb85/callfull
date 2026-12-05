@@ -8,7 +8,7 @@ export type CleanupSettings = {
   orphan_logout: boolean;
 };
 
-export const CLEANUP_LIMITS = { graceMin: 24, graceMax: 720, sweepMin: 1, sweepMax: 48 };
+export const CLEANUP_LIMITS = { graceMin: 24, graceMax: 2160, sweepMin: 1, sweepMax: 48 };
 
 export const getCleanupSettings = () => apiGet<CleanupSettings>("/api/settings/cleanup");
 

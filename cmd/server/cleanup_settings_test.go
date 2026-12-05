@@ -79,10 +79,10 @@ func doReq(h http.HandlerFunc, method, path, body string) *httptest.ResponseReco
 func TestCleanupDefaultsWithoutRow(t *testing.T) {
 	var h cleanupHolder
 	got := h.get()
-	if !got.Enabled || got.GraceHours != 168 || got.SweepHours != 12 || !got.Logout {
+	if !got.Enabled || got.GraceHours != 720 || got.SweepHours != 12 || !got.Logout {
 		t.Fatalf("padrão inesperado: %+v", got)
 	}
-	if got.grace() != 168*time.Hour || got.sweep() != 12*time.Hour {
+	if got.grace() != 720*time.Hour || got.sweep() != 12*time.Hour {
 		t.Fatalf("durações: %v %v", got.grace(), got.sweep())
 	}
 }
@@ -115,7 +115,7 @@ func TestCleanupPutAppliesWithoutRestart(t *testing.T) {
 func TestCleanupPutOutOfRangeIs400(t *testing.T) {
 	srv, fp, h := newCleanupServer(t)
 	for _, body := range []string{
-		`{"orphan_grace_hours":23}`, `{"orphan_grace_hours":721}`,
+		`{"orphan_grace_hours":23}`, `{"orphan_grace_hours":2161}`,
 		`{"orphan_sweep_hours":0}`, `{"orphan_sweep_hours":49}`, `{bad`,
 	} {
 		rec := doReq(srv.handlePutCleanup, "PUT", "/api/settings/cleanup", body)
@@ -126,7 +126,7 @@ func TestCleanupPutOutOfRangeIs400(t *testing.T) {
 	if fp.saved || h.m.cleanupCfg() != defaultCleanup {
 		t.Fatal("valor inválido não pode alterar nada")
 	}
-	for _, body := range []string{`{"orphan_grace_hours":24}`, `{"orphan_grace_hours":720}`, `{"orphan_sweep_hours":1}`, `{"orphan_sweep_hours":48}`} {
+	for _, body := range []string{`{"orphan_grace_hours":24}`, `{"orphan_grace_hours":720}`, `{"orphan_grace_hours":2160}`, `{"orphan_sweep_hours":1}`, `{"orphan_sweep_hours":48}`} {
 		if rec := doReq(srv.handlePutCleanup, "PUT", "/api/settings/cleanup", body); rec.Code != 200 {
 			t.Fatalf("%s é válido: %d", body, rec.Code)
 		}

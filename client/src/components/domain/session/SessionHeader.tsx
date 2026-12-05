@@ -117,7 +117,7 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
       <div className="flex flex-wrap items-center justify-end gap-2">
         <label
           className="mr-1 flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
-          title="Una cuenta protegida nunca se desvincula ni se borra sola. Solo se borra a mano."
+          title="Un número protegido nunca se borra automáticamente, aunque se borre su bandeja."
         >
           <ShieldCheck className={session.protected ? "h-4 w-4 text-emerald-600" : "h-4 w-4"} />
           <span className="hidden sm:inline">Proteger (no limpiar automáticamente)</span>

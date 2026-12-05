@@ -142,11 +142,14 @@ const CleanupTab = () => {
 
   const L = CLEANUP_LIMITS;
   const num = (v: string) => (v === "" ? NaN : Number(v));
+  const graceDays = form ? Math.round(form.orphan_grace_hours / 24) : 0;
   const valid =
     !!form &&
     Number.isInteger(form.orphan_grace_hours) &&
     form.orphan_grace_hours >= L.graceMin &&
     form.orphan_grace_hours <= L.graceMax &&
+    graceDays >= 1 &&
+    graceDays <= L.graceMax / 24 &&
     Number.isInteger(form.orphan_sweep_hours) &&
     form.orphan_sweep_hours >= L.sweepMin &&
     form.orphan_sweep_hours <= L.sweepMax;
@@ -172,8 +175,9 @@ const CleanupTab = () => {
       <CardHeader>
         <CardTitle>Limpieza de números</CardTitle>
         <CardDescription>
-          Si la bandeja de Chatwoot de un número se borra, el número se desvincula y la sesión se borra pasado este plazo.
-          Los números protegidos o sin Chatwoot nunca se tocan.
+          Un número nunca se borra solo por desconectarse. Solo pasa esto: si se borra la bandeja de ese número en el CRM,
+          el número se desconecta y queda guardado durante el plazo de abajo. En ese tiempo puedes recuperarlo con todo su
+          historial. Pasado el plazo, se borra.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -185,7 +189,7 @@ const CleanupTab = () => {
               <span>
                 <span className="font-medium">Limpieza automática activada</span>
                 <span className="block text-xs text-muted-foreground">
-                  Apagada: no se desvincula ni se borra ningún número por bandeja borrada.
+                  Apagada: ningún número se desconecta ni se borra, aunque se borre su bandeja.
                 </span>
               </span>
               <Switch
@@ -196,9 +200,9 @@ const CleanupTab = () => {
             </label>
             <label className="flex items-center justify-between gap-3 text-sm">
               <span>
-                <span className="font-medium">Desvincular el número al detectar la bandeja borrada</span>
+                <span className="font-medium">Desconectar el número en cuanto se borra su bandeja</span>
                 <span className="block text-xs text-muted-foreground">
-                  Apagado: solo se marca la cuenta y se borra al vencer el plazo (el número sigue vinculado).
+                  Apagado: el número sigue conectado hasta que venza el plazo y entonces se borra.
                 </span>
               </span>
               <Switch
@@ -209,23 +213,23 @@ const CleanupTab = () => {
             </label>
             <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span>
-                <span className="font-medium">Horas entre desvincular y borrar</span>
-                <span className="block text-xs text-muted-foreground">
-                  De {L.graceMin} a {L.graceMax} horas (por defecto 168 = 7 días).
+                <span className="font-medium">
+                  Días que se guarda un número cuya bandeja se borró (por defecto 30)
                 </span>
+                <span className="block text-xs text-muted-foreground">De 1 a {L.graceMax / 24} días.</span>
               </span>
               <Input
                 type="number"
-                min={L.graceMin}
-                max={L.graceMax}
+                min={1}
+                max={L.graceMax / 24}
                 className="w-28"
-                value={Number.isNaN(form.orphan_grace_hours) ? "" : form.orphan_grace_hours}
-                onChange={(e) => setForm({ ...form, orphan_grace_hours: num(e.target.value) })}
+                value={Number.isNaN(form.orphan_grace_hours) ? "" : graceDays}
+                onChange={(e) => setForm({ ...form, orphan_grace_hours: num(e.target.value) * 24 })}
               />
             </label>
             <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span>
-                <span className="font-medium">Horas entre revisiones de las bandejas</span>
+                <span className="font-medium">Cada cuántas horas se revisan las bandejas</span>
                 <span className="block text-xs text-muted-foreground">
                   De {L.sweepMin} a {L.sweepMax} horas (por defecto 12).
                 </span>
@@ -239,6 +243,10 @@ const CleanupTab = () => {
                 onChange={(e) => setForm({ ...form, orphan_sweep_hours: num(e.target.value) })}
               />
             </label>
+            <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+              Los números sin bandeja en el CRM (por ejemplo, conectados solo para recopilar conversaciones) nunca se borran
+              automáticamente. Un número protegido tampoco se borra automáticamente, aunque se borre su bandeja.
+            </p>
             {!valid && <p className="text-xs text-destructive">Revisa los valores: están fuera del rango permitido.</p>}
             <div className="flex justify-end">
               <Button onClick={save} disabled={!dirty || !valid || saving}>
@@ -310,10 +318,10 @@ const OrphansTab = () => {
       <CardHeader>
         <CardTitle>Números desvinculados</CardTitle>
         <CardDescription>
-          Cuando se borra la bandeja de Chatwoot de una cuenta, AstraCalls desvincula el número de WhatsApp (el
-          dispositivo vinculado se cierra) y guarda la cuenta
-          {cleanup ? ` ${fmtGrace(cleanup.orphan_grace_hours)}` : " el plazo configurado"}. Pasado ese plazo se borra
-          junto con su historial y ya no es recuperable. Los números protegidos o sin Chatwoot nunca se tocan.
+          Números cuya bandeja se borró en el CRM. Quedan desconectados y guardados
+          {cleanup ? ` ${fmtGrace(cleanup.orphan_grace_hours)}` : " durante el plazo configurado"}: en ese tiempo puedes
+          recuperarlos con todo su historial. Pasado el plazo se borran y ya no se pueden recuperar. Los números
+          protegidos o sin bandeja nunca se borran automáticamente.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
