@@ -120,6 +120,15 @@ func (st *sessionStore) resetInboxWatch(ctx context.Context, sid, key string) er
 	return err
 }
 
+// forceInboxOrphan marca a sessão como órfã agora, sem esperar o 404 da inbox
+// (a inbox foi passada para outro número: ver releaseChatwoot).
+func (st *sessionStore) forceInboxOrphan(ctx context.Context, sid, key string, since int64) error {
+	_, err := st.db.ExecContext(ctx, `INSERT INTO chatwoot_inbox_watch (session_id, cfg_key, seen, orphan_since)
+		VALUES ($1, $2, true, $3)
+		ON CONFLICT (session_id) DO UPDATE SET cfg_key = EXCLUDED.cfg_key, seen = true, orphan_since = EXCLUDED.orphan_since`, sid, key, since)
+	return err
+}
+
 func (st *sessionStore) orphansBefore(ctx context.Context, before int64) ([]string, error) {
 	rows, err := st.db.QueryContext(ctx, `SELECT session_id FROM chatwoot_inbox_watch
 		WHERE orphan_since IS NOT NULL AND orphan_since < $1`, before)
@@ -172,6 +181,7 @@ type inboxWatchStore interface {
 	setInboxOrphan(ctx context.Context, sid, key string, since int64) error
 	clearInboxOrphan(ctx context.Context, sid string) error
 	orphansBefore(ctx context.Context, before int64) ([]string, error)
+	forceInboxOrphan(ctx context.Context, sid, key string, since int64) error
 }
 
 var orphanStore = func(m *SessionManager) inboxWatchStore {

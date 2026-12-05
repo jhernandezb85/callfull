@@ -231,3 +231,62 @@ func TestOrphanRelinkedIsRecovered(t *testing.T) {
 		t.Fatal("limpa a marca de órfã")
 	}
 }
+
+func (f *fakeWatch) forceInboxOrphan(_ context.Context, sid, key string, since int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.w[sid] = inboxWatch{key: key, seen: true, orphanSince: since}
+	return nil
+}
+
+func TestReleaseChatwootOrphansAndLogsOut(t *testing.T) {
+	h := newOrphanHarness(t)
+	ctx := context.Background()
+	mode, err := h.m.releaseChatwoot(ctx, h.s)
+	if err != nil || mode != "orphaned" {
+		t.Fatalf("modo=%q err=%v", mode, err)
+	}
+	if len(h.logouts) != 1 {
+		t.Fatalf("deve desvincular o número: %v", h.logouts)
+	}
+	w, _ := h.watch.getInboxWatch(ctx, "orph")
+	if w.orphanSince == 0 || !w.seen {
+		t.Fatal("deve ficar marcada como órfã")
+	}
+	if !h.s.getChatwoot().valid() {
+		t.Fatal("a config fica (precisa dela para a limpeza e para recuperar)")
+	}
+	// passado o prazo, a limpeza a apaga
+	h.watch.w["orph"] = inboxWatch{key: w.key, seen: true, orphanSince: time.Now().Add(-25 * time.Hour).UnixMilli()}
+	h.m.purgeOrphans(ctx)
+	if len(h.deletes) != 1 {
+		t.Fatalf("passado o prazo apaga: %v", h.deletes)
+	}
+}
+
+func TestReleaseChatwootProtectedIsOnlyUnlinked(t *testing.T) {
+	h := newOrphanHarness(t)
+	h.s.protected.Store(true)
+	mode, err := h.m.releaseChatwoot(context.Background(), h.s)
+	if err != nil || mode != "unlinked" {
+		t.Fatalf("modo=%q err=%v", mode, err)
+	}
+	if len(h.logouts) != 0 {
+		t.Fatal("sessão protegida não é desvinculada")
+	}
+	if h.s.getChatwoot().valid() {
+		t.Fatal("perde a config do Chatwoot para não enviar à inbox")
+	}
+	if w, ok := h.watch.getInboxWatch(context.Background(), "orph"); ok && w.orphanSince != 0 {
+		t.Fatal("protegida nunca fica órfã")
+	}
+}
+
+func TestReleaseChatwootWithoutChatwootIsNoop(t *testing.T) {
+	h := newOrphanHarness(t)
+	h.s.setChatwoot(ChatwootConfig{})
+	mode, err := h.m.releaseChatwoot(context.Background(), h.s)
+	if err != nil || mode != "none" || len(h.logouts) != 0 {
+		t.Fatalf("modo=%q err=%v logouts=%v", mode, err, h.logouts)
+	}
+}

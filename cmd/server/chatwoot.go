@@ -1954,7 +1954,12 @@ func (s *server) handleGetChatwoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := sess.getChatwoot()
-	writeJSON(w, http.StatusOK, map[string]any{"chatwoot": publicChatwootCfg(cfg), "enabled": cfg.valid(), "device_bot": cfg.DeviceBotToken != ""})
+	failing, lastErr := false, ""
+	if cfg.valid() && sess.mgr != nil && sess.mgr.store != nil {
+		failing, lastErr = sess.mgr.store.deliveryProblem(r.Context(), sess.id)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"chatwoot": publicChatwootCfg(cfg), "enabled": cfg.valid(), "device_bot": cfg.DeviceBotToken != "",
+		"delivery_failing": failing, "delivery_error": lastErr})
 }
 
 // publicChatwootCfg é a config como o GET/PUT a devolvem: sem os tokens e com os
