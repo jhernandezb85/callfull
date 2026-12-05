@@ -175,7 +175,7 @@ const CleanupTab = () => {
       <CardHeader>
         <CardTitle>Limpieza de números</CardTitle>
         <CardDescription>
-          Un número nunca se borra solo por desconectarse. Solo pasa esto: si se borra la bandeja de ese número en el CRM,
+          Un número nunca se borra solo por desconectarse. Solo pasa esto: si se borra la bandeja de ese número en ChatFull,
           el número se desconecta y queda guardado durante el plazo de abajo. En ese tiempo puedes recuperarlo con todo su
           historial. Pasado el plazo, se borra.
         </CardDescription>
@@ -189,7 +189,7 @@ const CleanupTab = () => {
               <span>
                 <span className="font-medium">Limpieza automática activada</span>
                 <span className="block text-xs text-muted-foreground">
-                  Apagada: ningún número se desconecta ni se borra, aunque se borre su bandeja.
+                  Apagada: ningún número se desconecta ni se borra, aunque se borre su bandeja en ChatFull.
                 </span>
               </span>
               <Switch
@@ -200,7 +200,7 @@ const CleanupTab = () => {
             </label>
             <label className="flex items-center justify-between gap-3 text-sm">
               <span>
-                <span className="font-medium">Desconectar el número en cuanto se borra su bandeja</span>
+                <span className="font-medium">Desconectar el número en cuanto se borra su bandeja en ChatFull</span>
                 <span className="block text-xs text-muted-foreground">
                   Apagado: el número sigue conectado hasta que venza el plazo y entonces se borra.
                 </span>
@@ -208,13 +208,13 @@ const CleanupTab = () => {
               <Switch
                 checked={form.orphan_logout}
                 onCheckedChange={(v) => setForm({ ...form, orphan_logout: v })}
-                aria-label="Desvincular el número al detectar la bandeja borrada"
+                aria-label="Desvincular el número al detectar que su bandeja en ChatFull se borró"
               />
             </label>
             <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span>
                 <span className="font-medium">
-                  Días que se guarda un número cuya bandeja se borró (por defecto 30)
+                  Días que se guarda un número cuya bandeja en ChatFull se borró (por defecto 30)
                 </span>
                 <span className="block text-xs text-muted-foreground">De 1 a {L.graceMax / 24} días.</span>
               </span>
@@ -229,7 +229,7 @@ const CleanupTab = () => {
             </label>
             <label className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span>
-                <span className="font-medium">Cada cuántas horas se revisan las bandejas</span>
+                <span className="font-medium">Cada cuántas horas se revisa si las bandejas siguen existiendo en ChatFull</span>
                 <span className="block text-xs text-muted-foreground">
                   De {L.sweepMin} a {L.sweepMax} horas (por defecto 12).
                 </span>
@@ -244,8 +244,8 @@ const CleanupTab = () => {
               />
             </label>
             <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
-              Los números sin bandeja en el CRM (por ejemplo, conectados solo para recopilar conversaciones) nunca se borran
-              automáticamente. Un número protegido tampoco se borra automáticamente, aunque se borre su bandeja.
+              Los números sin bandeja en ChatFull (por ejemplo, conectados solo para recopilar conversaciones) nunca se borran
+              automáticamente. Un número protegido tampoco se borra automáticamente, aunque se borre su bandeja en ChatFull.
             </p>
             {!valid && <p className="text-xs text-destructive">Revisa los valores: están fuera del rango permitido.</p>}
             <div className="flex justify-end">
@@ -318,10 +318,10 @@ const OrphansTab = () => {
       <CardHeader>
         <CardTitle>Números desvinculados</CardTitle>
         <CardDescription>
-          Números cuya bandeja se borró en el CRM. Quedan desconectados y guardados
+          Números cuya bandeja se borró en ChatFull. Quedan desconectados y guardados
           {cleanup ? ` ${fmtGrace(cleanup.orphan_grace_hours)}` : " durante el plazo configurado"}: en ese tiempo puedes
           recuperarlos con todo su historial. Pasado el plazo se borran y ya no se pueden recuperar. Los números
-          protegidos o sin bandeja nunca se borran automáticamente.
+          protegidos o sin bandeja en ChatFull nunca se borran automáticamente.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
